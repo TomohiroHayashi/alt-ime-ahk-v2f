@@ -62,6 +62,30 @@ jobs:
           }
           exit 0
 
+      # TEMPORARY diagnostics: where does the script stop while the foreground window is hung?
+      - name: Diagnose hung-window test
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $dir = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\diag"
+          Copy-Item IMEv2.ahk $dir
+          $log = "$env:RUNNER_TEMP\diag\diag.log"
+          $src = Get-Content alt-ime-ahk-v2f.ahk -Raw -Encoding utf8
+          $src = $src.Replace('#HotIf !WinActive("ahk_exe mstsc.exe")', '#HotIf Diag("hotif begin") && Diag("hotif end " (r := !WinActive("ahk_exe mstsc.exe"))) && r')
+          foreach ($k in 'LAlt','RAlt') {
+            $src = $src.Replace("SendEvent(`"{Blind}{$k DownR}{F13}`")", "Diag(`"$k down: send`")`r`n    SendEvent(`"{Blind}{$k DownR}{F13}`")`r`n    Diag(`"$k down: sent`")")
+            $src = $src.Replace("SendEvent(`"{Blind}{$k Up}`")", "Diag(`"$k up: send`")`r`n    SendEvent(`"{Blind}{$k Up}`")`r`n    Diag(`"$k up: sent`")")
+          }
+          $src = $src.Replace('IME_SET(0)', 'Diag("ime begin"), IME_SET(0), Diag("ime end")')
+          $src += "`r`nDiag(msg) {`r`n    FileAppend(A_TickCount `" `" msg `"``n`", `"$log`")`r`n    return true`r`n}`r`n"
+          Set-Content "$dir\alt-ime-ahk-v2f.ahk" $src -Encoding utf8
+          Select-String -Path "$dir\alt-ime-ahk-v2f.ahk" -Pattern 'Diag' | ForEach-Object { $_.Line }
+          "test start tick: " + [Environment]::TickCount
+          powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-HungWindow.ps1 -AhkExe $env:AHK_EXE -Script "$dir\alt-ime-ahk-v2f.ahk"
+          "test end tick: " + [Environment]::TickCount
+          if (Test-Path $log) { Get-Content $log } else { 'no diag log' }
+          exit 0
+
       # Same guard for the hung-window test: the files from before the fix
       # (plain SendMessage, default #HotIfTimeout) must fail it.
       - name: Test detects the hung-window bug (before the fix)
