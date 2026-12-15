@@ -74,7 +74,7 @@ public static class HungWindow {
     [DllImport("user32.dll")] static extern bool IsHungAppWindow(IntPtr hwnd);
     [DllImport("kernel32.dll")] static extern void Sleep(uint ms);
 
-    const byte VK_LMENU = 0xA4, SC_ALT = 0x38;
+    const byte VK_LMENU = 0xA4, SC_ALT = 0x38, VK_UNASSIGNED = 0x88;
     const int VK_F13 = 0x7C, WH_KEYBOARD_LL = 13, WM_KEYDOWN = 0x100, WM_SYSKEYDOWN = 0x104;
     const uint KEYEVENTF_KEYUP = 0x2;
 
@@ -123,11 +123,20 @@ public static class HungWindow {
         created.WaitOne();
     }
 
-    public static bool BringToFront() {
+    // holdAlt: Windows lets a process take the foreground while Alt is down. Only
+    // call it before the script under test starts, since Alt is what it reacts to.
+    public static bool BringToFront(bool holdAlt) {
         IntPtr fg = GetForegroundWindow();
         uint fgThread = GetWindowThreadProcessId(fg, IntPtr.Zero), me = GetCurrentThreadId();
         bool attached = fg != IntPtr.Zero && fgThread != me && AttachThreadInput(me, fgThread, true);
+        if (holdAlt) keybd_event(VK_LMENU, SC_ALT, 0, UIntPtr.Zero);
         SetForegroundWindow(Hwnd);
+        if (holdAlt) {
+            // An unassigned key between Alt down and up, so the lone Alt opens no menu.
+            keybd_event(VK_UNASSIGNED, 0, 0, UIntPtr.Zero);
+            keybd_event(VK_UNASSIGNED, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+            keybd_event(VK_LMENU, SC_ALT, KEYEVENTF_KEYUP, UIntPtr.Zero);
+        }
         if (attached) AttachThreadInput(me, fgThread, false);
         Thread.Sleep(500);
         return IsForeground();
@@ -182,7 +191,7 @@ if ($others) {
 
 [HungWindow]::WatchF13()
 [HungWindow]::OpenWindow()
-if (-not [HungWindow]::BringToFront()) {
+if (-not [HungWindow]::BringToFront($true)) {
     Write-Host 'Could not make the test window the foreground window. Cannot test.' -ForegroundColor Red
     exit 2
 }
@@ -195,7 +204,7 @@ $failed = $false
 try {
     Start-Sleep -Seconds 2 # let the script install its keyboard hook
     if ($proc.HasExited) { Write-Error "The script exited early (exit code $($proc.ExitCode))."; exit 2 }
-    if (-not [HungWindow]::BringToFront()) {
+    if (-not [HungWindow]::IsForeground() -and -not [HungWindow]::BringToFront($false)) {
         Write-Host 'The test window lost the foreground. Cannot test.' -ForegroundColor Red
         exit 2
     }
