@@ -13,6 +13,7 @@
 ## 修正
 * Chrome や VS Code など Chromium 系アプリで、Alt 単押しで上部メニュー（右上「︙」など）にフォーカスが移るのを抑制
 * Alt キーが押されたままになる不具合を修正。この状態では Esc が Alt+Esc（ウインドウ切替）に、Enter が Alt+Enter（全画面表示）になる。PC の起動直後など負荷が高いときに起きやすかった
+* 応答しないアプリの上で Alt を押すと、スクリプトが止まる不具合を修正。止まると Alt の短押しでメニューバーやウインドウメニューが開くようになり、アプリが応答を取り戻したあとも直らないことがあった
 
 ## 動作環境
 
@@ -39,7 +40,13 @@ Releases から alt-ime-ahk-v2f.zip をダウンロード後、好きな場所�
 * 終了コードは、成功が 0、失敗が 1、実行できなかったときが 2 です。
 * コンパイル済みの exe を試すときは、`-Script` に exe のパスを渡します（`-AhkExe` は不要）。
 
-GitHub Actions（`.github/workflows/build.yml`）は、fork-main への push と PR のたびにこのテストを実行し、exe をビルドします。`v` で始まるタグ（例: `v1.0.2`）を push すると、exe とソース一式を入れた alt-ime-ahk-v2f.zip を添付したリリースを作ります。
+`tests\Test-HungWindow.ps1` は、応答しないアプリの上でスクリプトが止まる不具合の回帰テストです。テスト用のウインドウを前面に出して応答しない状態にし、左 Alt をタップします。スクリプトがそのタップを F13 で打ち消したか（メニューバーが開かないようにしたか）を数えます。ウインドウが応答している間・応答しない間・応答を取り戻したあとの、すべてのタップを打ち消せていれば成功です。実行の前提と終了コードは `Test-AltStuck.ps1` と同じで、所要時間は 1 分ほどです。
+
+```powershell
+.\tests\Test-HungWindow.ps1 -AhkExe C:\path\to\AutoHotkey64.exe
+```
+
+GitHub Actions（`.github/workflows/build.yml`）は、fork-main への push と PR のたびにこれらのテストを実行し、exe をビルドします。`v` で始まるタグ（例: `v1.0.2`）を push すると、exe とソース一式を入れた alt-ime-ahk-v2f.zip を添付したリリースを作ります。
 
 ## 参考
 
