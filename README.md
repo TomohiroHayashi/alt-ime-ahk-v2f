@@ -46,7 +46,7 @@ Releases から alt-ime-ahk-v2f.zip をダウンロード後、好きな場所�
 .\tests\Test-HungWindow.ps1 -AhkExe C:\path\to\AutoHotkey64.exe
 ```
 
-GitHub Actions（`.github/workflows/build.yml`）は、fork-main への push と PR のたびにこれらのテストを実行し、exe をビルドします。`v` で始まるタグ（例: `v1.0.2`）を push すると、exe とソース一式を入れた alt-ime-ahk-v2f.zip を添付したリリースを作ります。
+GitHub Actions（`.github/workflows/build.yml`）は、fork-main への push と PR のたびにこれらのテストを実行し、exe をビルドします。`v<upstream の版>-fork.<番号>` の形のタグ（例: `v1.0.2-fork.2`）を push すると、exe とソース一式を入れた alt-ime-ahk-v2f.zip を添付したリリースを作ります。
 
 ## 参考
 
