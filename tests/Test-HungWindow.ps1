@@ -1,24 +1,29 @@
 <#
 .SYNOPSIS
-    Regression test: does an Alt tap still get masked while the foreground app is hung?
+    Regression test: does Alt still get masked after an Alt tap on an app that then hangs?
 
 .DESCRIPTION
-    Starts the script under test, opens a window of its own, makes it the
-    foreground window and then hangs its thread (it stops reading messages).
-    It then taps LAlt and counts, with a keyboard hook of its own, how many
-    taps the script masked with F13. A tap the script did not mask reaches
-    the app as a lone Alt and opens the menu bar.
+    Starts the script under test and opens two windows of its own, A and B.
+    With A in the foreground, A's thread stops reading messages (the app is
+    busy) and LAlt is tapped once. A stays unresponsive. B is then brought to
+    the foreground and LAlt is tapped there. The test counts, with a keyboard
+    hook of its own, how many taps the script masked with F13. A tap the
+    script did not mask reaches the app as a lone Alt and opens the menu bar.
 
-    The bug this guards against: IME_SET() sent WM_IME_CONTROL to the hung
-    window's IME window with a plain SendMessage, which never returns, so the
-    script's main thread stopped for good. The Alt hotkeys depend on a #HotIf
-    expression that only the main thread can evaluate, so every later Alt
-    went through unmasked. While waiting for #HotIf, the hook also overran
-    the system's LowLevelHooksTimeout, and Windows removes a hook that does
-    so 11 times: Alt stayed unmasked even after the app recovered.
+    The bug this guards against: on the Alt release, IME_SET() sent
+    WM_IME_CONTROL to A's IME window with a plain SendMessage, which does not
+    return while A is unresponsive, so the script's main thread stopped. The
+    Alt hotkeys depend on a #HotIf expression that only the main thread can
+    evaluate, so every Alt in every other app went through unmasked. While
+    waiting for #HotIf, the hook also overran the system's
+    LowLevelHooksTimeout, and Windows removes a hook that does so 11 times.
 
-    Phase 1 taps while the window is hung. Phase 2 lets the window recover,
-    then taps again. Every tap of both phases must be masked.
+    Phase 1 taps on B while A is unresponsive. Phase 2 lets A recover, then
+    taps on B again. Every tap of both phases must be masked.
+
+    The first tap goes to A while it is merely busy: once Windows marks the
+    foreground window as hung (after 5 seconds), injected keys reach no
+    keyboard hook at all.
 
     Exit every other instance of alt-ime-ahk first (including one started by
     Task Scheduler as admin): a second keyboard hook makes the result
@@ -58,7 +63,38 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 
-public static class HungWindow {
+// A window with a text box, on its own thread. Hang() stops that thread from
+// reading messages until Recover().
+public class TestWindow {
+    [DllImport("kernel32.dll")] static extern void Sleep(uint ms);
+
+    volatile bool hang, recover;
+    public IntPtr Hwnd;
+
+    public TestWindow(string title) {
+        var created = new ManualResetEvent(false);
+        var t = new Thread(() => {
+            var form = new Form { Text = title, Width = 400, Height = 200, TopMost = true };
+            form.Controls.Add(new TextBox { Dock = DockStyle.Fill, Multiline = true });
+            var timer = new System.Windows.Forms.Timer { Interval = 50 };
+            // Waits with the native Sleep: a managed wait on an STA thread keeps
+            // pumping messages, so the window would never stop responding.
+            timer.Tick += (s, e) => { if (hang) { hang = false; while (!recover) Sleep(50); } };
+            timer.Start();
+            form.Load += (s, e) => { Hwnd = form.Handle; created.Set(); };
+            Application.Run(form);
+        });
+        t.SetApartmentState(ApartmentState.STA);
+        t.IsBackground = true;
+        t.Start();
+        created.WaitOne();
+    }
+
+    public void Hang() { hang = true; }
+    public void Recover() { recover = true; }
+}
+
+public static class AltTaps {
     delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
 
     [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte sc, uint flags, UIntPtr extra);
@@ -68,11 +104,9 @@ public static class HungWindow {
     [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string name);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
-    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, IntPtr pid);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] static extern bool AttachThreadInput(uint from, uint to, bool attach);
-    [DllImport("user32.dll")] static extern bool IsHungAppWindow(IntPtr hwnd);
-    [DllImport("kernel32.dll")] static extern void Sleep(uint ms);
 
     const byte VK_LMENU = 0xA4, SC_ALT = 0x38, VK_UNASSIGNED = 0x88;
     const int VK_F13 = 0x7C, WH_KEYBOARD_LL = 13, WM_KEYDOWN = 0x100, WM_SYSKEYDOWN = 0x104;
@@ -80,8 +114,6 @@ public static class HungWindow {
 
     static int f13Downs;
     static HookProc hookProc; // kept in a field so the GC cannot collect it
-    static volatile bool hang, recover;
-    public static IntPtr Hwnd;
 
     // Counts the F13 presses the script under test sends to mask an Alt tap.
     public static void WatchF13() {
@@ -102,35 +134,19 @@ public static class HungWindow {
         ready.WaitOne();
     }
 
-    // A window with a text box, on its own thread. Hang() stops that thread
-    // from reading messages until Recover().
-    public static void OpenWindow() {
-        var created = new ManualResetEvent(false);
-        var t = new Thread(() => {
-            var form = new Form { Text = "Test-HungWindow", Width = 400, Height = 200, TopMost = true };
-            form.Controls.Add(new TextBox { Dock = DockStyle.Fill, Multiline = true });
-            var timer = new System.Windows.Forms.Timer { Interval = 50 };
-            // Waits with the native Sleep: a managed wait on an STA thread keeps
-            // pumping messages, so the window would never hang.
-            timer.Tick += (s, e) => { if (hang) { hang = false; while (!recover) Sleep(50); } };
-            timer.Start();
-            form.Load += (s, e) => { Hwnd = form.Handle; created.Set(); };
-            Application.Run(form);
-        });
-        t.SetApartmentState(ApartmentState.STA);
-        t.IsBackground = true;
-        t.Start();
-        created.WaitOne();
-    }
-
     // holdAlt: Windows lets a process take the foreground while Alt is down. Only
-    // call it before the script under test starts, since Alt is what it reacts to.
-    public static bool BringToFront(bool holdAlt) {
+    // use it before the script under test starts, since Alt is what it reacts to.
+    public static bool BringToFront(IntPtr hwnd, bool holdAlt) {
+        // Attaching to the foreground window's input lets this thread take the
+        // foreground. Skip it for a window of this process, which may be hung:
+        // AttachThreadInput would wait for it. This process may take the
+        // foreground from its own window anyway.
         IntPtr fg = GetForegroundWindow();
-        uint fgThread = GetWindowThreadProcessId(fg, IntPtr.Zero), me = GetCurrentThreadId();
-        bool attached = fg != IntPtr.Zero && fgThread != me && AttachThreadInput(me, fgThread, true);
+        uint fgPid;
+        uint fgThread = GetWindowThreadProcessId(fg, out fgPid), me = GetCurrentThreadId();
+        bool attached = fg != IntPtr.Zero && fgPid != (uint)System.Diagnostics.Process.GetCurrentProcess().Id && AttachThreadInput(me, fgThread, true);
         if (holdAlt) keybd_event(VK_LMENU, SC_ALT, 0, UIntPtr.Zero);
-        SetForegroundWindow(Hwnd);
+        SetForegroundWindow(hwnd);
         if (holdAlt) {
             // An unassigned key between Alt down and up, so the lone Alt opens no menu.
             keybd_event(VK_UNASSIGNED, 0, 0, UIntPtr.Zero);
@@ -139,13 +155,8 @@ public static class HungWindow {
         }
         if (attached) AttachThreadInput(me, fgThread, false);
         Thread.Sleep(500);
-        return IsForeground();
+        return GetForegroundWindow() == hwnd;
     }
-
-    public static bool IsForeground() { return GetForegroundWindow() == Hwnd; }
-    public static bool IsHung() { return IsHungAppWindow(Hwnd); }
-    public static void Hang() { hang = true; }
-    public static void Recover() { recover = true; }
 
     public static bool AltIsDown() { return (GetAsyncKeyState(VK_LMENU) & 0x8000) != 0; }
 
@@ -189,10 +200,11 @@ if ($others) {
     exit 2
 }
 
-[HungWindow]::WatchF13()
-[HungWindow]::OpenWindow()
-if (-not [HungWindow]::BringToFront($true)) {
-    Write-Host 'Could not make the test window the foreground window. Cannot test.' -ForegroundColor Red
+[AltTaps]::WatchF13()
+$a = [TestWindow]::new('Test-HungWindow A (hangs)')
+$b = [TestWindow]::new('Test-HungWindow B')
+if (-not [AltTaps]::BringToFront($a.Hwnd, $true)) {
+    Write-Host 'Could not make window A the foreground window. Cannot test.' -ForegroundColor Red
     exit 2
 }
 
@@ -204,34 +216,37 @@ $failed = $false
 try {
     Start-Sleep -Seconds 2 # let the script install its keyboard hook
     if ($proc.HasExited) { Write-Error "The script exited early (exit code $($proc.ExitCode))."; exit 2 }
-    if (-not [HungWindow]::IsForeground() -and -not [HungWindow]::BringToFront($false)) {
-        Write-Host 'The test window lost the foreground. Cannot test.' -ForegroundColor Red
+    # The script's process owns no visible window, but check anyway.
+    if (-not [AltTaps]::BringToFront($a.Hwnd, $false)) {
+        Write-Host 'Window A lost the foreground. Cannot test.' -ForegroundColor Red
         exit 2
     }
 
     # Without this, a script that never masks anything, or a watcher that never
     # sees F13, would make every result below meaningless.
-    $masked = [HungWindow]::Tap(3, 300, 500)
+    $masked = [AltTaps]::Tap(3, 300, 500)
     if ($masked -ne 3) {
         Write-Host "Before the hang, only $masked of 3 taps were masked. Cannot test." -ForegroundColor Red
         exit 2
     }
 
-    [HungWindow]::Hang()
-    $deadline = (Get-Date).AddSeconds(15)
-    while (-not [HungWindow]::IsHung() -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 250 }
-    if (-not [HungWindow]::IsHung() -or -not [HungWindow]::IsForeground()) {
-        Write-Host 'The test window did not become a hung foreground window. Cannot test.' -ForegroundColor Red
+    # One tap while A is busy: its release makes the script call IME_SET() on A.
+    $a.Hang()
+    Start-Sleep -Milliseconds 300
+    [void][AltTaps]::Tap(1, 300, 0)
+    # A is in this process and still the foreground window, so B may take over.
+    if (-not [AltTaps]::BringToFront($b.Hwnd, $false)) {
+        Write-Host 'Could not make window B the foreground window. Cannot test.' -ForegroundColor Red
         exit 2
     }
 
     # A hook that waits for #HotIf can take over a second per key event, so give
     # the unmasked case time to finish before counting.
     $phases = [ordered]@{}
-    $phases['While hung'] = [HungWindow]::Tap($Taps, 500, 3000)
-    [HungWindow]::Recover()
+    $phases['While A hangs'] = [AltTaps]::Tap($Taps, 500, 3000)
+    $a.Recover()
     Start-Sleep -Seconds 2
-    $phases['After recovery'] = [HungWindow]::Tap($Taps, 500, 3000)
+    $phases['After A recovers'] = [AltTaps]::Tap($Taps, 500, 3000)
 
     foreach ($name in $phases.Keys) {
         $n = $phases[$name]
@@ -240,9 +255,9 @@ try {
         if ($n -ne $Taps) { $failed = $true }
     }
 } finally {
-    [HungWindow]::Recover()
+    $a.Recover()
     if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
-    if ([HungWindow]::AltIsDown()) { [HungWindow]::ReleaseAlt() }
+    if ([AltTaps]::AltIsDown()) { [AltTaps]::ReleaseAlt() }
 }
 
 if ($failed) { Write-Host 'FAIL' -ForegroundColor Red; exit 1 }
