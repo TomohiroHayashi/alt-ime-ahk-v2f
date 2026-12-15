@@ -4,7 +4,7 @@
 ; 右 Alt キーの空打ちで IME ON
 ; Alt キーを押している間に他のキーを打つと通常の Alt キーとして動作
 ;
-; Version:             1.0.1
+; Version:             1.0.2
 ; Author:              ryo
 ; Original author:     karakaram   http://www.karakaram.com/alt-ime-on-off
 ;                      SorrowBlue  https://github.com/SorrowBlue/alt-ime-ahk-mod-v2
@@ -16,6 +16,11 @@ A_MaxHotkeysPerInterval := 350
 
 ; 既存のインスタンスが存在する場合、終了して新たにインスタンスを開始
 #SingleInstance Force
+
+; Alt ホットキーの #HotIf を評価する間、キーボードフックは返事を保留して待つ。
+; 既定の 1000 ms 待つと Windows の上限 (LowLevelHooksTimeout、既定 300 ms) を超え、
+; 11 回超えるとフックが黙って外される。上限より短くして、外されないようにする
+#HotIfTimeout 150
 
 ; メニュー項目
 Tray:= A_TrayMenu

@@ -70,6 +70,26 @@
       ファイル名を IMEv2.ahk に変更。
 */
 ;-----------------------------------------------------------
+; IME 窓に WM_IME_CONTROL を送る
+;   相手が応答しなければ 100 ms で諦めて 0 を返す。
+;   素の SendMessage は相手のアプリが固まると戻らず、スクリプト全体が止まる。
+;   止まると Alt ホットキーの #HotIf を評価できず、Alt が素通りしたり、
+;   Windows にキーボードフックを外されたりする (tests\Test-HungWindow.ps1)
+;-----------------------------------------------------------
+IME_SendControl(hwnd, wParam, lParam) {
+    result := 0
+    DllCall("SendMessageTimeout"
+          , "Ptr", DllCall("imm32\ImmGetDefaultIMEWnd", "Ptr",hwnd, "Ptr")
+          , "UInt", 0x0283  ;Message : WM_IME_CONTROL
+          , "Ptr", wParam
+          , "Ptr", lParam
+          , "UInt", 0x0002  ;SMTO_ABORTIFHUNG
+          , "UInt", 100     ;Timeout (ms)
+          , "Ptr*", &result)
+    return result
+}
+
+;-----------------------------------------------------------
 ; IMEの状態の取得
 ;   WinTitle="A"    対象Window
 ;   戻り値          1:ON / 0:OFF
@@ -84,11 +104,7 @@ IME_GET(WinTitle:="A")  {
         hwnd := DllCall("GetGUIThreadInfo", "Uint",0, "Uint", stGTI.Ptr)
                  ? NumGet(stGTI.Ptr,8+PtrSize,"Uint") : hwnd
     }
-    return DllCall("SendMessage"
-          , "UInt", DllCall("imm32\ImmGetDefaultIMEWnd", "Uint",hwnd)
-          , "UInt", 0x0283  ;Message : WM_IME_CONTROL
-          ,  "Int", 0x0005  ;wParam  : IMC_GETOPENSTATUS
-          ,  "Int", 0)      ;lParam  : 0
+    return IME_SendControl(hwnd, 0x0005, 0)  ;IMC_GETOPENSTATUS
 }
 
 ;-----------------------------------------------------------
@@ -107,11 +123,7 @@ IME_SET(SetSts, WinTitle:="A")    {
         hwnd := DllCall("GetGUIThreadInfo", "Uint",0, "Uint",stGTI.Ptr)
                  ? NumGet(stGTI.Ptr,8+PtrSize,"Uint") : hwnd
     }
-    return DllCall("SendMessage"
-          , "UInt", DllCall("imm32\ImmGetDefaultIMEWnd", "Uint",hwnd)
-          , "UInt", 0x0283  ;Message : WM_IME_CONTROL
-          ,  "Int", 0x006   ;wParam  : IMC_SETOPENSTATUS
-          ,  "Int", SetSts) ;lParam  : 0 or 1
+    return IME_SendControl(hwnd, 0x006, SetSts)  ;IMC_SETOPENSTATUS
 }
 
 
@@ -173,11 +185,7 @@ IME_GetConvMode(WinTitle:="A")   {
         hwnd := DllCall("GetGUIThreadInfo", "Uint",0, "Uint",stGTI.Ptr)
                  ? NumGet(stGTI.Ptr,8+PtrSize,"Uint") : hwnd
     }
-    return DllCall("SendMessage"
-          , "Uint", DllCall("imm32\ImmGetDefaultIMEWnd", "Uint",hwnd)
-          , "Uint", 0x0283  ;Message : WM_IME_CONTROL
-          ,  "Int", 0x001   ;wParam  : IMC_GETCONVERSIONMODE
-          ,  "Int", 0)      ;lParam  : 0
+    return IME_SendControl(hwnd, 0x001, 0)  ;IMC_GETCONVERSIONMODE
 }
 
 ;-------------------------------------------------------
@@ -196,11 +204,7 @@ IME_SetConvMode(ConvMode,WinTitle:="A")   {
         hwnd := DllCall("GetGUIThreadInfo", "Uint",0, "Ptr",stGTI.Ptr)
                  ? NumGet(stGTI.Ptr,8+PtrSize,"Uint") : hwnd
     }
-    return DllCall("SendMessage"
-          , "UInt", DllCall("imm32\ImmGetDefaultIMEWnd", "Uint",hwnd)
-          , "UInt", 0x0283      ;Message : WM_IME_CONTROL
-          ,  "Int", 0x002       ;wParam  : IMC_SETCONVERSIONMODE
-          ,  "Int", ConvMode)   ;lParam  : CONVERSIONMODE
+    return IME_SendControl(hwnd, 0x002, ConvMode)  ;IMC_SETCONVERSIONMODE
 }
 
 
@@ -230,11 +234,7 @@ IME_GetSentenceMode(WinTitle:="A")   {
         hwnd := DllCall("GetGUIThreadInfo", "Uint",0, "Uint", stGTI.Ptr)
                  ? NumGet(stGTI.Ptr,8+PtrSize,"UInt") : hwnd
     }
-    return DllCall("SendMessage"
-          , "UInt", DllCall("imm32\ImmGetDefaultIMEWnd", "Uint",hwnd)
-          , "UInt", 0x0283  ;Message : WM_IME_CONTROL
-          ,  "Int", 0x003   ;wParam  : IMC_GETSENTENCEMODE
-          ,  "Int", 0)      ;lParam  : 0
+    return IME_SendControl(hwnd, 0x003, 0)  ;IMC_GETSENTENCEMODE
 }
 
 
@@ -258,11 +258,7 @@ IME_SetSentenceMode(SentenceMode,WinTitle:="A")  {
         hwnd := DllCall("GetGUIThreadInfo", "Uint",0, "Uint", stGTI.Ptr)
                  ? NumGet(stGTI.Ptr,8+PtrSize,"UInt") : hwnd
     }
-    return DllCall("SendMessage"
-          , "UInt", DllCall("imm32\ImmGetDefaultIMEWnd", "Uint",hwnd)
-          , "UInt", 0x0283          ;Message : WM_IME_CONTROL
-          ,  "Int", 0x004           ;wParam  : IMC_SETSENTENCEMODE
-          ,  "Int", SentenceMode)   ;lParam  : SentenceMode
+    return IME_SendControl(hwnd, 0x004, SentenceMode)  ;IMC_SETSENTENCEMODE
 }
 
 

@@ -24,6 +24,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the hung-window control step reads files from an older commit
 
       - name: Download AutoHotkey and Ahk2Exe
         shell: pwsh
@@ -60,9 +62,31 @@ jobs:
           }
           exit 0
 
+      # Same guard for the hung-window test: the files from before the fix
+      # (plain SendMessage, default #HotIfTimeout) must fail it.
+      - name: Test detects the hung-window bug (before the fix)
+        shell: pwsh
+        run: |
+          $dir = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\control-hung"
+          foreach ($f in 'alt-ime-ahk-v2f.ahk', 'IMEv2.ahk') {
+            # cmd's redirect writes git's bytes as they are; a PowerShell pipe would re-encode them.
+            cmd /c "git show cc44471:$f > `"$dir\$f`""
+            if ($LASTEXITCODE -ne 0) { throw "git show cc44471:$f failed." }
+          }
+          powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-HungWindow.ps1 -AhkExe $env:AHK_EXE -Script "$dir\alt-ime-ahk-v2f.ahk" |
+            Tee-Object -Variable out
+          if ($LASTEXITCODE -ne 1 -or -not ($out -match '^While A hangs: \d+ of')) {
+            throw "Expected the unfixed script to fail the hung-window test (exit 1), got exit $LASTEXITCODE."
+          }
+          exit 0
+
       - name: Test script
         shell: powershell
-        run: .\tests\Test-AltStuck.ps1 -AhkExe $env:AHK_EXE
+        run: |
+          .\tests\Test-AltStuck.ps1 -AhkExe $env:AHK_EXE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\tests\Test-HungWindow.ps1 -AhkExe $env:AHK_EXE
+          exit $LASTEXITCODE
 
       - name: Compile exe
         shell: pwsh
@@ -75,7 +99,11 @@ jobs:
 
       - name: Test compiled exe
         shell: powershell
-        run: .\tests\Test-AltStuck.ps1 -Script dist\pkg\alt-ime-ahk-v2f.exe
+        run: |
+          .\tests\Test-AltStuck.ps1 -Script dist\pkg\alt-ime-ahk-v2f.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\tests\Test-HungWindow.ps1 -Script dist\pkg\alt-ime-ahk-v2f.exe
+          exit $LASTEXITCODE
 
       - name: Package zip
         shell: pwsh
